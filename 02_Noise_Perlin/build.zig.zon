@@ -36,13 +36,17 @@
             .url = "git+https://github.com/zigimg/zigimg.git#f5fe07487dc17ab40e5daa38211e5782a23f4776",
             .hash = "zigimg-0.1.0-8_eo2r1LGACI-MYWvYRGp6ZRgQFnecakzOrMZkkwbT42",
         },
+        .forkunion = .{
+            .path = "vendor/forkunion",
+        },
     },
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
+        "vendor",
         // For example...
-        //"LICENSE",
-        //"README.md",
+        // "LICENSE",
+        // "README.md",
     },
 }

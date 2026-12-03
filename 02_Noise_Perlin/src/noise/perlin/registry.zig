@@ -1,32 +1,29 @@
 const std = @import("std");
-const mode_meta = @import("mode_meta.zig");
+const math = @import("../../core/math.zig");
 
-const perlin_O0 = @import("00_ref.zig");
-const perlin_O1 = @import("01_custom_hash.zig");
-const perlin_O2 = @import("02_caching.zig");
-const perlin_O3 = @import("03_tiling.zig");
-const perlin_O4 = @import("04_licm.zig");
-const perlin_O5 = @import("05_simd.zig");
-const perlin_O6 = @import("06_fpa.zig");
+const perlin_O1 = @import("01_baseline.zig");
+const perlin_O2 = @import("02_tiling.zig");
+const perlin_O3 = @import("03_licm.zig");
+const perlin_O4 = @import("04_simd.zig");
+const perlin_O5 = @import("05_fpa.zig");
+
+pub const CacheLineBytes: u29 = 64;
 
 const mode_modules = .{
-	.O0 = perlin_O0, .O1 = perlin_O1, .O2 = perlin_O2,
-	.O3 = perlin_O3, .O4 = perlin_O4, .O5 = perlin_O5,
-	.O6 = perlin_O6,
+	.O1 = perlin_O1,
+	.O2 = perlin_O2,
+	.O3 = perlin_O3,
+	.O4 = perlin_O4,
+	.O5 = perlin_O5,
 };
 
 pub const OptMode = std.meta.FieldEnum(@TypeOf(mode_modules));
-pub const SampleKind = mode_meta.SampleKind;
 
 pub const ModeSpec = struct {
 	module: type,
-	sample_kind: SampleKind,
+	Sample: type,
 	required_alignment: u29,
-};
-
-pub const ScratchSpec = struct {
-	gradient_cache_bytes: usize,
-	gradient_cache_alignment: u29
+	uses_cache: bool,
 };
 
 fn mode_module(comptime mode: OptMode) type {
@@ -37,26 +34,24 @@ pub fn get_mode_spec(comptime mode: OptMode) ModeSpec {
 	const mod = mode_module(mode);
 	return .{
 		.module = mod,
-		.sample_kind = mod.sample_kind,
+		.Sample = mod.Sample,
 		.required_alignment = mod.RequiredAlignment,
+		.uses_cache = mod.uses_cache,
 	};
 }
 
-pub fn get_mode_scratch_spec(
+pub fn prepare_cached_values(
 	comptime mode: OptMode,
 	comptime chunk_size: u64,
 	comptime scale: u64,
-) ScratchSpec {
-	return switch (mode) {
-		.O2 => .{
-			.gradient_cache_bytes = perlin_O2.gradient_cache_bytes(chunk_size, scale),
-			.gradient_cache_alignment = perlin_O2.GradientCacheAlignment,
-		},
-		else => .{
-			.gradient_cache_bytes = 0,
-			.gradient_cache_alignment = mode_meta.CacheLineBytes,
-		},
-	};
+	values_buf: anytype,
+	smoothed_buf: anytype,
+) void {
+	const mod = mode_module(mode);
+	mod.validate_comptime(chunk_size, scale);
+	if (mod.uses_cache) {
+		math.prepare_cached_values(mod.Sample, values_buf, smoothed_buf, scale);
+	}
 }
 
 pub inline fn generate_chunk2d(
@@ -69,58 +64,17 @@ pub inline fn generate_chunk2d(
 	world_x: i64,
 	world_y: i64,
 	out_buffer: anytype,
-	gradient_cache_buf: []u8,
 ) !void {
-	switch (mode) {
-		.O0 => {
-			return perlin_O0.perlin_generate_chunk2d(seed, chunk_size, scale, world_x, world_y, out_buffer);
-		},
-		.O1 => {
-			return perlin_O1.perlin_generate_chunk2d(seed, chunk_size, scale, world_x, world_y, out_buffer);
-		},
-		.O2 => {
-			return perlin_O2.perlin_generate_chunk2d(seed, chunk_size, scale, cached_values, cached_smoothed_values, world_x, world_y, out_buffer, gradient_cache_buf);
-		},
-		.O3 => {
-			return perlin_O3.perlin_generate_chunk2d(seed, chunk_size, scale, cached_values, cached_smoothed_values, world_x, world_y, out_buffer);
-		},
-		.O4 => {
-			return perlin_O4.perlin_generate_chunk2d(
-				seed,
-				chunk_size,
-				scale,
-				cached_values,
-				cached_smoothed_values,
-				world_x,
-				world_y,
-				out_buffer,
-			);
-		},
-		.O5 => {
-			return perlin_O5.perlin_generate_chunk2d(
-				seed,
-				chunk_size,
-				scale,
-				cached_values,
-				cached_smoothed_values,
-				world_x,
-				world_y,
-				out_buffer,
-			);
-		},
-		.O6 => {
-			return perlin_O6.perlin_generate_chunk2d(
-				seed,
-				chunk_size,
-				scale,
-				cached_values,
-				cached_smoothed_values,
-				world_x,
-				world_y,
-				out_buffer,
-			);
-		}
-	}
+	return mode_module(mode).perlin_generate_chunk2d(
+		seed,
+		chunk_size,
+		scale,
+		cached_values,
+		cached_smoothed_values,
+		world_x,
+		world_y,
+		out_buffer,
+	);
 }
 
 pub fn parse_mode(mode_arg: []const u8) ?OptMode {

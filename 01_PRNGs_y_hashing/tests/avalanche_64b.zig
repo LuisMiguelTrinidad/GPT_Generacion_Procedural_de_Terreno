@@ -109,17 +109,17 @@ fn avalanche_worker(comptime hash_fn: anytype, ctx: *WorkerCtx) void {
       ctx.result.s_result[@popCount(diff_s)] += 1;
       ctx.result.x_result[@popCount(diff_x)] += 1;
       ctx.result.y_result[@popCount(diff_y)] += 1;
-						
+
       ctx.sac.s_sac[bit_pos] += (
-				@as(vec64u64, @splat(diff_s)) >> shifts) 
+				@as(vec64u64, @splat(diff_s)) >> shifts)
 				& @as(vec64u64, @splat(1)
 			);
       ctx.sac.x_sac[bit_pos] += (
-				@as(vec64u64, @splat(diff_x)) >> shifts) 
+				@as(vec64u64, @splat(diff_x)) >> shifts)
 				& @as(vec64u64, @splat(1)
 			);
       ctx.sac.y_sac[bit_pos] += (
-				@as(vec64u64, @splat(diff_y)) >> shifts) 
+				@as(vec64u64, @splat(diff_y)) >> shifts)
 				& @as(vec64u64, @splat(1)
 			);
     }
@@ -155,8 +155,8 @@ fn runAvalanche64b(
       .seed = random_seed ^ ((t + 1) *% 0x9E3779B97F4A7C15),
     };
     threads[t] = try std.Thread.spawn(
-      .{}, 
-      avalanche_worker, 
+      .{},
+      avalanche_worker,
       .{ hash_fn, &contexts[t] }
     );
   }

@@ -11,12 +11,9 @@ pub fn build(b: *std.Build) void {
     .optimize = optimize,
   });
 
-  // Módulo interno, creado de forma anónima y no expuesto globalmente
-  const package_mod = b.createModule(.{
-    .root_source_file = b.path("src/root.zig"),
+  const forkunion_dependency = b.dependency("forkunion", .{
     .target = target,
     .optimize = optimize,
-    .single_threaded = true,
   });
 
   const exe = b.addExecutable(.{
@@ -26,8 +23,8 @@ pub fn build(b: *std.Build) void {
       .target = target,
       .optimize = optimize,
       .imports = &.{
-        .{ .name = "_02_Perlin_Noise", .module = package_mod },
         .{ .name = "zigimg", .module = zigimg_dependency.module("zigimg") },
+        .{ .name = "forkunion", .module = forkunion_dependency.module("forkunion") },
       },
     }),
   });

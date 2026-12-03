@@ -1,64 +1,30 @@
-const table = @import("../../core/f32/table.zig");
-const vector_math = @import("../../core/f32/vector_math.zig");
+const std = @import("std");
+const table = @import("../../core/table.zig");
+const hash = @import("../../core/hash.zig");
+const math = @import("../../core/math.zig");
 
-const hash = @import("../../core/shared/hash.zig");
-const math = @import("../../core/shared/math.zig");
-
-const mode_meta = @import("mode_meta.zig");
-
-const LANES: u8 = @as(u8, @intCast(vector_math.lanes_for(f32)));
+const LANES: u8 = std.simd.suggestVectorLength(f32) orelse 1;
 const VecF = @Vector(LANES, f32);
 
-pub const RequiredAlignment: u29 = mode_meta.CacheLineBytes;
-pub const sample_kind: mode_meta.SampleKind = .f32;
-
-pub fn workspace_bytes(comptime chunk_size: u64, comptime scale: u64) usize {
-	const min_dim: u64 = @min(chunk_size, scale);
-	const vec_count: u64 = min_dim / LANES;
-	return @as(usize, @intCast(vec_count)) * @sizeOf(VecF) * 3;
-}
+pub const Sample = f32;
+pub const RequiredAlignment: u29 = 64;
+pub const uses_cache: bool = true;
 
 comptime {
 	if (@popCount(@as(u64, LANES)) != 1) {
-		@compileError("O5 requires LANES to be a power of two");
+		@compileError("O4 requires LANES to be a power of two");
 	}
 	if (@popCount(@as(u64, RequiredAlignment)) != 1) {
 		@compileError("RequiredAlignment must be a non-zero power of two");
 	}
 }
 
-inline fn lerp_vec(a: VecF, b: VecF, t: VecF) VecF {
-	return (b - a) * t + a;
-}
-
-inline fn lerp_scalar(a: f32, b: f32, t: f32) f32 {
-	return (b - a) * t + a;
-}
-
-pub inline fn perlin_prepare_seed(seed: u64) u64 {
-	return hash.custom_hash_init_v1(seed);
-}
-
-pub inline fn perlin_prepare_cached_values(
-	values_buf: []f32,
-	smoothed_buf: []f32,
-	comptime chunk_size: u64,
-	comptime scale: u64,
-) void {
-	comptime {
-		if ((@popCount(scale) != 1)) {
-			@compileError("O5 requires SCALE to be a power of two");
-		}
-		if ((@min(chunk_size, scale) % LANES) != 0) {
-			@compileError("O5 requires min(CHUNK_SIZE, SCALE) to be a multiple of LANES");
-		}
-	}
-
-	for (0..scale) |i| {
-		const if32: f32 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(scale));
-		values_buf[i] = if32;
-		smoothed_buf[i] = math.smooth_step(if32);
-	}
+pub fn validate_comptime(comptime chunk_size: u64, comptime scale: u64) void {
+	comptime if (@popCount(scale) != 1) {
+		@compileError("O4 requires SCALE to be a power of two");
+	} else if ((@min(chunk_size, scale) % LANES) != 0) {
+		@compileError("O4 requires min(CHUNK_SIZE, SCALE) to be a multiple of LANES");
+	};
 }
 
 pub fn perlin_generate_chunk2d(
@@ -73,34 +39,33 @@ pub fn perlin_generate_chunk2d(
 ) !void {
 	@setEvalBranchQuota(20000);
 	@setFloatMode(.optimized);
-	// Verificar alineación de coordenadas mundiales para SIMD
 	const lane_mask: u64 = LANES - 1;
 	const wx_u: u64 = @bitCast(world_x);
 	const wy_u: u64 = @bitCast(world_y);
 
 	if (((wx_u | wy_u) & lane_mask) != 0) {
-			return error.WorldCoordinatesNotVectorAligned;
+		return error.WorldCoordinatesNotVectorAligned;
 	}
 
 	const initialized_seed: u64 = hash.custom_hash_init_v1(seed);
 
 	const cs_u: u64 = chunk_size;
-	const cs_l: u6 = @as(u6, @intCast(@ctz(cs_u)));
+	const cs_l: u6 = @ctz(cs_u);
 
 	const sc_u: u64 = scale;
 	const sc_m: u64 = sc_u - 1;
-	const sc_l: u6 = @as(u6, @intCast(@ctz(sc_u)));
+	const sc_l: u6 = @ctz(sc_u);
 
 	const grid_base_x: i64 = world_x >> sc_l;
 	const grid_base_y: i64 = world_y >> sc_l;
 
-	const n_cells: u64 = @max(cs_u >> sc_l, @as(u64, 1));
+	const n_cells: u64 = @max(cs_u >> sc_l, 1);
 
 	const arr_world_off_x_u: u64 = @as(u64, @bitCast(world_x)) & sc_m;
 	const arr_world_off_y_u: u64 = @as(u64, @bitCast(world_y)) & sc_m;
 
 	const min_dim: u64 = comptime @min(chunk_size, scale);
-	const vec_count: usize = comptime @as(usize, @intCast(@divExact(min_dim, LANES)));
+	const vec_count: usize = comptime @intCast(@divExact(min_dim, LANES));
 
 	const x_rel_base = cached_values.ptr + arr_world_off_x_u;
 	const s_x_base = cached_smoothed_values.ptr + arr_world_off_x_u;
@@ -129,28 +94,28 @@ pub fn perlin_generate_chunk2d(
 			const g_idx_01: u64 = hash.custom_hash_v1_no_init(initialized_seed, @bitCast(grid_x0), @bitCast(grid_y1)) & table.grad_mask;
 			const g_idx_11: u64 = hash.custom_hash_v1_no_init(initialized_seed, @bitCast(grid_x1), @bitCast(grid_y1)) & table.grad_mask;
 
-			const g_x_00: VecF = @splat(table.grad_table[0][g_idx_00]);
-			const g_x_10: VecF = @splat(table.grad_table[0][g_idx_10]);
-			const g_x_01: VecF = @splat(table.grad_table[0][g_idx_01]);
-			const g_x_11: VecF = @splat(table.grad_table[0][g_idx_11]);
+			const @"$g_x^00": VecF = @splat(table.grad_f32_soa[0][g_idx_00]);
+			const @"$g_x^10": VecF = @splat(table.grad_f32_soa[0][g_idx_10]);
+			const @"$g_x^01": VecF = @splat(table.grad_f32_soa[0][g_idx_01]);
+			const @"$g_x^11": VecF = @splat(table.grad_f32_soa[0][g_idx_11]);
 
-			const g_y_00: f32 = table.grad_table[1][g_idx_00];
-			const g_y_10: f32 = table.grad_table[1][g_idx_10];
-			const g_y_01: f32 = table.grad_table[1][g_idx_01];
-			const g_y_11: f32 = table.grad_table[1][g_idx_11];
+			const @"$g_y^00": f32 = table.grad_f32_soa[1][g_idx_00];
+			const @"$g_y^10": f32 = table.grad_f32_soa[1][g_idx_10];
+			const @"$g_y^01": f32 = table.grad_f32_soa[1][g_idx_01];
+			const @"$g_y^11": f32 = table.grad_f32_soa[1][g_idx_11];
 
 			const one: VecF = @splat(1.0);
 			for (0..vec_count) |vec_idx| {
 				const x_rel_vec: VecF = x_rel_cache_vec[vec_idx];
 				const s_x_vec: VecF = s_x_cache_vec[vec_idx];
 
-				const dx_00: VecF = g_x_00 * x_rel_vec;
-				const dx_10: VecF = g_x_10 * (x_rel_vec - one);
-				const dx_01: VecF = g_x_01 * x_rel_vec;
-				const dx_11: VecF = g_x_11 * (x_rel_vec - one);
+				const @"$d_x^00": VecF = @"$g_x^00" * x_rel_vec;
+				const @"$d_x^10": VecF = @"$g_x^10" * (x_rel_vec - one);
+				const @"$d_x^01": VecF = @"$g_x^01" * x_rel_vec;
+				const @"$d_x^11": VecF = @"$g_x^11" * (x_rel_vec - one);
 
-				const i_x0_vec: VecF = lerp_vec(dx_00, dx_10, s_x_vec);
-				const delta_i_x_vec: VecF = lerp_vec(dx_01, dx_11, s_x_vec) - i_x0_vec;
+				const i_x0_vec: VecF = math.lerp_vec(@"$d_x^00", @"$d_x^10", s_x_vec);
+				const delta_i_x_vec: VecF = math.lerp_vec(@"$d_x^01", @"$d_x^11", s_x_vec) - i_x0_vec;
 
 				s_x_cache_arr[vec_idx] = s_x_vec;
 				i_x0_cache_arr[vec_idx] = i_x0_vec;
@@ -165,19 +130,19 @@ pub fn perlin_generate_chunk2d(
 				const y_rel_m1: f32 = y_rel - 1.0;
 				const s_y: f32 = cached_smoothed_values[y_idx];
 
-				const dy_00: f32 = g_y_00 * y_rel;
-				const dy_01: f32 = g_y_01 * y_rel_m1;
-				const dy_10: f32 = g_y_10 * y_rel;
-				const dy_11: f32 = g_y_11 * y_rel_m1;
+				const @"$d_y^00": f32 = @"$g_y^00" * y_rel;
+				const @"$d_y^01": f32 = @"$g_y^01" * y_rel_m1;
+				const @"$d_y^10": f32 = @"$g_y^10" * y_rel;
+				const @"$d_y^11": f32 = @"$g_y^11" * y_rel_m1;
 
-				const i_y0_scalar: f32 = lerp_scalar(dy_00, dy_01, s_y);
-				const delta_i_y_scalar: f32 = lerp_scalar(dy_10, dy_11, s_y) - i_y0_scalar;
+				const i_y0_scalar: f32 = (@"$d_y^01" - @"$d_y^00") * s_y + @"$d_y^00";
+				const delta_i_y_scalar: f32 = ((@"$d_y^11" - @"$d_y^10") * s_y + @"$d_y^10") - i_y0_scalar;
 
 				const s_y_vec: VecF = @splat(s_y);
 				const i_y0: VecF = @splat(i_y0_scalar);
 				const delta_i_y: VecF = @splat(delta_i_y_scalar);
 
-				const out_row_vec: [*]VecF = @as([*]VecF, @ptrCast(@alignCast(out_row_ptr)));
+				const out_row_vec: [*]VecF = @ptrCast(@alignCast(out_row_ptr));
 
 				inline for (0..vec_count) |vec_idx| {
 					const c_x: VecF = @mulAdd(VecF, s_y_vec, delta_i_x_cache_arr[vec_idx], i_x0_cache_arr[vec_idx]);
